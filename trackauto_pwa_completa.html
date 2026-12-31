@@ -1,0 +1,1256 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="TrackAuto">
+    <link rel="manifest" href="manifest.json">
+    <title>TrackAuto — Monitoraggio Tragitti & Carburante</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        brand: { 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8' }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- Leaflet.js CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior-y: contain;
+        }
+        #map, #detail-map {
+            width: 100%;
+            z-index: 10;
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        @keyframes pulse-ring {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 14px rgba(239, 68, 68, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .recording-pulse {
+            animation: pulse-ring 1.8s infinite;
+        }
+        .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 h-screen flex flex-col overflow-hidden select-none">
+
+    <!-- HEADER SUPERIORE -->
+    <header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between z-30 shrink-0">
+        <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
+                <i data-lucide="navigation" class="w-5 h-5 text-white"></i>
+            </div>
+            <div>
+                <h1 class="text-base font-bold leading-tight tracking-tight text-white">TrackAuto</h1>
+                <p id="header-status" class="text-[11px] font-medium text-slate-400">Pronto al tracciamento</p>
+            </div>
+        </div>
+        <button onclick="openInstallModal()" class="flex items-center gap-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-blue-400 px-3 py-1.5 rounded-full border border-slate-700 transition">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <span>Installa</span>
+        </button>
+    </header>
+
+    <!-- CONTENITORE PRINCIPALE -->
+    <main class="flex-1 overflow-y-auto relative pb-20 no-scrollbar">
+
+        <!-- ==================== VISTA 1: TRACCIA LIVE ==================== -->
+        <section id="view-track" class="h-full flex flex-col">
+            <div class="relative flex-1 min-h-[250px] bg-slate-900">
+                <div id="map" class="h-full w-full"></div>
+
+                <!-- Badge Mezzo & GPS -->
+                <div class="absolute top-3 left-3 z-20 flex flex-col gap-2">
+                    <div id="live-mode-badge" class="bg-slate-900/90 backdrop-blur-md border border-slate-700/80 px-3 py-1.5 rounded-full shadow-lg flex items-center gap-2">
+                        <span id="live-mode-icon" class="text-blue-400"><i data-lucide="car" class="w-4 h-4"></i></span>
+                        <span id="live-mode-text" class="text-xs font-semibold text-white">In attesa...</span>
+                    </div>
+                    <div id="gps-accuracy-badge" class="bg-slate-900/80 backdrop-blur-md border border-slate-700/60 px-2.5 py-1 rounded-full shadow flex items-center gap-1.5 text-[10px] text-slate-300">
+                        <span id="gps-signal-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                        <span id="gps-accuracy-text">GPS: in attesa</span>
+                    </div>
+                </div>
+
+                <!-- Toggle Demo -->
+                <div class="absolute top-3 right-3 z-20">
+                    <button id="btn-demo-toggle" onclick="toggleDemoMode()" class="bg-slate-900/90 backdrop-blur-md border border-slate-700 text-xs font-medium px-3 py-1.5 rounded-full shadow-lg flex items-center gap-1.5 text-slate-300 hover:text-white transition">
+                        <span id="demo-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                        <span>Demo GPS</span>
+                    </button>
+                </div>
+
+                <!-- Ricentra -->
+                <button onclick="centerMapOnUser()" title="Centra su di me" class="absolute bottom-4 right-3 z-20 w-10 h-10 bg-slate-900/90 backdrop-blur-md border border-slate-700 rounded-full flex items-center justify-center text-slate-200 shadow-lg active:scale-95 transition">
+                    <i data-lucide="crosshair" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Pannello Controlli Live -->
+            <div class="bg-slate-900 border-t border-slate-800 rounded-t-3xl -mt-4 relative z-20 px-4 pt-4 pb-4 shadow-2xl space-y-3">
+                <!-- Modalità Automatica -->
+                <div class="bg-slate-800/80 border border-slate-700/70 rounded-2xl p-3 flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <div id="auto-status-dot" class="w-2.5 h-2.5 rounded-full bg-slate-500"></div>
+                        <div>
+                            <p class="text-xs font-bold text-white leading-tight">Modalità Automatica (Auto-Start)</p>
+                            <p id="auto-status-sub" class="text-[10px] text-slate-400">Disattivata — usa il pulsante manuale</p>
+                        </div>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" id="toggle-autostart" onchange="toggleAutoStartMode()" class="sr-only peer">
+                        <div class="w-11 h-6 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                    </label>
+                </div>
+
+                <!-- Banner Countdown Auto-Stop -->
+                <div id="autostop-banner" class="hidden bg-amber-500/15 border border-amber-500/40 rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
+                    <div class="flex items-center gap-2 text-amber-300 text-xs font-semibold">
+                        <i data-lucide="timer" class="w-4 h-4"></i>
+                        <span>Auto-Stop tra <strong id="autostop-countdown">02:00</strong></span>
+                    </div>
+                    <button onclick="clearAutoStopCountdown()" class="text-[11px] font-bold text-white bg-amber-600/80 px-2.5 py-1 rounded-lg">Continua</button>
+                </div>
+
+                <!-- Metriche Live -->
+                <div class="grid grid-cols-3 gap-2 text-center">
+                    <div class="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-2.5">
+                        <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Tempo</p>
+                        <p id="stat-time" class="text-lg font-extrabold text-white mt-0.5">00:00</p>
+                    </div>
+                    <div class="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-2.5">
+                        <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Distanza</p>
+                        <p class="text-lg font-extrabold text-blue-400 mt-0.5"><span id="stat-dist">0.00</span> <span class="text-xs font-semibold text-slate-400">km</span></p>
+                    </div>
+                    <div class="bg-slate-800/60 border border-slate-700/50 rounded-2xl p-2.5">
+                        <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Velocità</p>
+                        <p class="text-lg font-extrabold text-emerald-400 mt-0.5"><span id="stat-speed">0</span> <span class="text-xs font-semibold text-slate-400">km/h</span></p>
+                    </div>
+                </div>
+
+                <!-- Selettore Mezzo -->
+                <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <p class="text-[11px] text-slate-400 font-medium">Mezzo (auto-rilevato o manuale)</p>
+                        <span id="manual-override-indicator" class="hidden text-[10px] text-blue-400 font-semibold">Blocco manuale</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button onclick="setManualMode('auto')" id="mode-btn-auto" class="mode-selector py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border border-slate-700 bg-slate-800 text-slate-300 transition">
+                            <i data-lucide="car" class="w-3.5 h-3.5"></i> Auto
+                        </button>
+                        <button onclick="setManualMode('piedi')" id="mode-btn-piedi" class="mode-selector py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border border-slate-700 bg-slate-800 text-slate-300 transition">
+                            <i data-lucide="footprints" class="w-3.5 h-3.5"></i> A piedi
+                        </button>
+                        <button onclick="setManualMode('pubblico')" id="mode-btn-pubblico" class="mode-selector py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border border-slate-700 bg-slate-800 text-slate-300 transition">
+                            <i data-lucide="bus" class="w-3.5 h-3.5"></i> Pubblico
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Pulsante Start/Stop -->
+                <button id="btn-start-stop" onclick="toggleRecording()" class="w-full py-3.5 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition active:scale-[0.98]">
+                    <i data-lucide="play" class="w-4 h-4 fill-current"></i>
+                    <span>Avvia Tragitto</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 2: STORICO ==================== -->
+        <section id="view-history" class="hidden px-4 py-4 space-y-3">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h2 class="text-lg font-bold text-white">Storico Tragitti</h2>
+                    <p id="history-count" class="text-xs text-slate-400">0 tragitti</p>
+                </div>
+                <button onclick="exportCSV()" class="flex items-center gap-1.5 text-xs font-semibold bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 px-3 py-1.5 rounded-xl hover:bg-emerald-600/30 transition">
+                    <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+                    <span>CSV</span>
+                </button>
+            </div>
+
+            <!-- Filtri per mezzo -->
+            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                <button onclick="filterHistory('tutti')" id="filter-tutti" class="filter-chip px-3.5 py-1.5 rounded-full text-xs font-semibold bg-blue-600 text-white whitespace-nowrap">Tutti</button>
+                <button onclick="filterHistory('auto')" id="filter-auto" class="filter-chip px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap flex items-center gap-1">
+                    <i data-lucide="car" class="w-3.5 h-3.5"></i> Auto
+                </button>
+                <button onclick="filterHistory('piedi')" id="filter-piedi" class="filter-chip px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap flex items-center gap-1">
+                    <i data-lucide="footprints" class="w-3.5 h-3.5"></i> A piedi
+                </button>
+                <button onclick="filterHistory('pubblico')" id="filter-pubblico" class="filter-chip px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap flex items-center gap-1">
+                    <i data-lucide="bus" class="w-3.5 h-3.5"></i> Pubblico
+                </button>
+            </div>
+
+            <div id="history-list" class="space-y-2.5"></div>
+        </section>
+
+        <!-- ==================== VISTA 3: REPORT ==================== -->
+        <section id="view-reports" class="hidden px-4 py-4 space-y-4">
+            <h2 class="text-lg font-bold text-white">Report & Carburante</h2>
+
+            <div class="grid grid-cols-2 gap-1.5 bg-slate-900 p-1 rounded-2xl border border-slate-800">
+                <button onclick="switchReportTab('weekly')" id="tab-weekly" class="py-2 rounded-xl text-sm font-semibold bg-blue-600 text-white transition">Settimanale</button>
+                <button onclick="switchReportTab('monthly')" id="tab-monthly" class="py-2 rounded-xl text-sm font-semibold text-slate-400 transition">Mensile & Fuel</button>
+            </div>
+
+            <!-- Report Settimanale -->
+            <div id="report-weekly" class="space-y-4">
+                <div class="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl px-3 py-2.5">
+                    <button onclick="changeWeek(-1)" class="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800"><i data-lucide="chevron-left" class="w-5 h-5"></i></button>
+                    <div class="text-center">
+                        <p class="text-xs text-slate-400">Settimana</p>
+                        <p id="weekly-label" class="text-sm font-bold text-white">--</p>
+                    </div>
+                    <button onclick="changeWeek(1)" class="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800"><i data-lucide="chevron-right" class="w-5 h-5"></i></button>
+                </div>
+
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+                    <p class="text-xs font-semibold text-slate-400 mb-3">Km percorsi per giorno</p>
+                    <div class="h-48">
+                        <canvas id="weeklyChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2">
+                    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
+                        <div class="flex items-center gap-1.5 text-blue-400 text-xs font-semibold mb-1"><i data-lucide="car" class="w-3.5 h-3.5"></i> Auto</div>
+                        <p id="wk-auto-km" class="text-base font-bold text-white">0.0 km</p>
+                        <p id="wk-auto-info" class="text-[10px] text-slate-400">0 trag. · 0m</p>
+                    </div>
+                    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
+                        <div class="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold mb-1"><i data-lucide="footprints" class="w-3.5 h-3.5"></i> Piedi</div>
+                        <p id="wk-piedi-km" class="text-base font-bold text-white">0.0 km</p>
+                        <p id="wk-piedi-info" class="text-[10px] text-slate-400">0 trag. · 0m</p>
+                    </div>
+                    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
+                        <div class="flex items-center gap-1.5 text-amber-400 text-xs font-semibold mb-1"><i data-lucide="bus" class="w-3.5 h-3.5"></i> Pubblico</div>
+                        <p id="wk-pubblico-km" class="text-base font-bold text-white">0.0 km</p>
+                        <p id="wk-pubblico-info" class="text-[10px] text-slate-400">0 trag. · 0m</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Report Mensile -->
+            <div id="report-monthly" class="hidden space-y-4">
+                <div class="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl px-3 py-2.5">
+                    <button onclick="changeMonth(-1)" class="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800"><i data-lucide="chevron-left" class="w-5 h-5"></i></button>
+                    <div class="text-center">
+                        <p class="text-xs text-slate-400">Mese</p>
+                        <p id="monthly-label" class="text-sm font-bold text-white capitalize">--</p>
+                    </div>
+                    <button onclick="changeMonth(1)" class="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800"><i data-lucide="chevron-right" class="w-5 h-5"></i></button>
+                </div>
+
+                <div class="bg-gradient-to-br from-blue-600/20 to-indigo-600/20 border border-blue-500/40 rounded-2xl p-4">
+                    <span class="text-xs font-semibold text-blue-300 flex items-center gap-1.5 mb-2">
+                        <i data-lucide="fuel" class="w-4 h-4"></i> Stima Costo Carburante (Solo Auto)
+                    </span>
+                    <p id="mo-fuel-cost" class="text-3xl font-extrabold text-white">€ 0,00</p>
+                    <div class="flex items-center gap-3 mt-2 text-xs text-slate-300">
+                        <span id="mo-fuel-liters">0.0 L stimati</span>
+                        <span>•</span>
+                        <span id="mo-fuel-params">1.85 €/L · 6.5 L/100km</span>
+                    </div>
+                </div>
+
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800">
+                    <div class="p-3.5 flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center"><i data-lucide="car" class="w-5 h-5"></i></div>
+                            <div>
+                                <p class="text-sm font-semibold text-white">Auto</p>
+                                <p id="mo-auto-time" class="text-xs text-slate-400">0 min · 0 tragitti</p>
+                            </div>
+                        </div>
+                        <p id="mo-auto-km" class="text-base font-bold text-white">0.0 km</p>
+                    </div>
+                    <div class="p-3.5 flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center"><i data-lucide="footprints" class="w-5 h-5"></i></div>
+                            <div>
+                                <p class="text-sm font-semibold text-white">A piedi</p>
+                                <p id="mo-piedi-time" class="text-xs text-slate-400">0 min · 0 tragitti</p>
+                            </div>
+                        </div>
+                        <p id="mo-piedi-km" class="text-base font-bold text-white">0.0 km</p>
+                    </div>
+                    <div class="p-3.5 flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center"><i data-lucide="bus" class="w-5 h-5"></i></div>
+                            <div>
+                                <p class="text-sm font-semibold text-white">Mezzo pubblico</p>
+                                <p id="mo-pubblico-time" class="text-xs text-slate-400">0 min · 0 tragitti</p>
+                            </div>
+                        </div>
+                        <p id="mo-pubblico-km" class="text-base font-bold text-white">0.0 km</p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="exportCSV()" class="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white flex items-center justify-center gap-2 transition">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-400"></i> Esporta CSV
+                    </button>
+                    <button onclick="seedSampleData()" class="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white flex items-center justify-center gap-2 transition">
+                        <i data-lucide="sparkles" class="w-4 h-4 text-blue-400"></i> Dati di esempio
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 4: IMPOSTAZIONI ==================== -->
+        <section id="view-settings" class="hidden px-4 py-4 space-y-4">
+            <h2 class="text-lg font-bold text-white">Impostazioni</h2>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-purple-400 flex items-center gap-1.5">
+                    <i data-lucide="zap" class="w-4 h-4"></i> Tracciamento Automatico (Proattivo)
+                </h3>
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-xs font-semibold text-white">Schermo sempre attivo (Wake Lock)</p>
+                        <p class="text-[10px] text-slate-400">Impedisce lo spegnimento sul supporto auto</p>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" id="set-wakelock" onchange="saveSettings()" class="sr-only peer">
+                        <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-500"></div>
+                    </label>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Soglia Auto-Start (km/h)</label>
+                        <input type="number" id="set-autostart-speed" onchange="saveSettings()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Auto-Stop sosta (min)</label>
+                        <input type="number" min="1" max="15" id="set-autostop-min" onchange="saveSettings()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white">
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-blue-400 flex items-center gap-1.5">
+                    <i data-lucide="fuel" class="w-4 h-4"></i> Calcolo Carburante Auto
+                </h3>
+                <div>
+                    <label class="block text-xs text-slate-400 mb-1">Prezzo carburante (€ / Litro)</label>
+                    <input type="number" step="0.01" id="set-fuel-price" onchange="saveSettings()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Consumo medio</label>
+                        <input type="number" step="0.1" id="set-consumption" onchange="saveSettings()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Unità di misura</label>
+                        <select id="set-consumption-unit" onchange="saveSettings()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white">
+                            <option value="l100km">L / 100 km</option>
+                            <option value="kml">km / L</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                    <i data-lucide="gauge" class="w-4 h-4"></i> Riconoscimento Automatico Mezzo
+                </h3>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Max "A piedi" (km/h)</label>
+                        <input type="number" id="set-walk-max" onchange="saveSettings()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Min "Auto" (km/h)</label>
+                        <input type="number" id="set-car-min" onchange="saveSettings()" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white">
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Gestione Dati</h3>
+                <button onclick="exportCSV()" class="w-full py-2.5 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-2">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Esporta tutti i tragitti in CSV
+                </button>
+                <button onclick="openInstallModal()" class="w-full py-2.5 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs font-semibold flex items-center justify-center gap-2">
+                    <i data-lucide="smartphone" class="w-4 h-4"></i> Guida installazione su telefono
+                </button>
+                <button onclick="clearAllTrips()" class="w-full py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-semibold flex items-center justify-center gap-2">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i> Cancella tutti i tragitti
+                </button>
+            </div>
+        </section>
+    </main>
+
+    <!-- NAVIGAZIONE INFERIORE -->
+    <nav class="fixed bottom-0 left-0 right-0 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 z-30 pb-safe">
+        <div class="grid grid-cols-4 h-16">
+            <button onclick="navigate('track')" id="nav-track" class="nav-btn flex flex-col items-center justify-center gap-1 text-blue-400">
+                <i data-lucide="navigation" class="w-5 h-5"></i>
+                <span class="text-[10px] font-semibold">Traccia</span>
+            </button>
+            <button onclick="navigate('history')" id="nav-history" class="nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
+                <i data-lucide="history" class="w-5 h-5"></i>
+                <span class="text-[10px] font-medium">Storico</span>
+            </button>
+            <button onclick="navigate('reports')" id="nav-reports" class="nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
+                <i data-lucide="bar-chart-3" class="w-5 h-5"></i>
+                <span class="text-[10px] font-medium">Report</span>
+            </button>
+            <button onclick="navigate('settings')" id="nav-settings" class="nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
+                <i data-lucide="settings" class="w-5 h-5"></i>
+                <span class="text-[10px] font-medium">Impostazioni</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- MODAL DETTAGLIO -->
+    <div id="detail-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-end sm:items-center justify-center">
+        <div class="bg-slate-900 w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-slate-800 overflow-hidden max-h-[90vh] flex flex-col">
+            <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+                <h3 class="font-bold text-white text-base">Dettaglio Tragitto</h3>
+                <button onclick="closeDetailModal()" class="p-1.5 rounded-full bg-slate-800 text-slate-300"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="h-56 bg-slate-800 relative">
+                <div id="detail-map" class="h-full w-full"></div>
+            </div>
+            <div class="p-4 space-y-4 overflow-y-auto">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p id="detail-date" class="text-sm font-bold text-white">--</p>
+                        <p id="detail-time-range" class="text-xs text-slate-400">--</p>
+                    </div>
+                    <div class="text-right">
+                        <p id="detail-dist" class="text-xl font-extrabold text-blue-400">0.00 km</p>
+                        <p id="detail-duration" class="text-xs text-slate-400">0 min</p>
+                    </div>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400 mb-2">Modifica mezzo utilizzato:</p>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button onclick="updateTripMode('auto')" id="detail-mode-auto" class="py-2 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800 text-slate-300">Auto</button>
+                        <button onclick="updateTripMode('piedi')" id="detail-mode-piedi" class="py-2 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800 text-slate-300">A piedi</button>
+                        <button onclick="updateTripMode('pubblico')" id="detail-mode-pubblico" class="py-2 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800 text-slate-300">Pubblico</button>
+                    </div>
+                </div>
+                <button onclick="deleteCurrentTrip()" class="w-full py-2.5 rounded-xl bg-red-500/10 text-red-400 border border-red-500/30 text-xs font-semibold flex items-center justify-center gap-1.5">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i> Elimina tragitto
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL INSTALLAZIONE -->
+    <div id="install-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-slate-900 w-full max-w-sm rounded-3xl border border-slate-800 p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="font-bold text-white text-base flex items-center gap-2"><i data-lucide="smartphone" class="w-5 h-5 text-blue-400"></i> Installa TrackAuto</h3>
+                <button onclick="closeInstallModal()" class="p-1.5 rounded-full bg-slate-800 text-slate-300"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">Aggiungi TrackAuto alla schermata Home del tuo smartphone:</p>
+            <div class="space-y-3 text-xs">
+                <div class="bg-slate-800/80 p-3 rounded-2xl border border-slate-700/60">
+                    <p class="font-bold text-white mb-1">Android (Chrome)</p>
+                    <p class="text-slate-300">Tocca il menu <strong>⋮</strong> in alto a destra e seleziona <strong>"Aggiungi a schermata Home"</strong> o <strong>"Installa app"</strong>.</p>
+                </div>
+                <div class="bg-slate-800/80 p-3 rounded-2xl border border-slate-700/60">
+                    <p class="font-bold text-white mb-1">iPhone (Safari)</p>
+                    <p class="text-slate-300">Tocca <strong>Condividi</strong> e seleziona <strong>"Aggiungi alla schermata Home"</strong>.</p>
+                </div>
+            </div>
+            <button onclick="closeInstallModal()" class="w-full py-2.5 rounded-xl bg-blue-600 text-white font-semibold text-sm">Ho capito</button>
+        </div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 bg-slate-800 border border-slate-700 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-2xl z-50 transition-all duration-300 opacity-0 pointer-events-none flex items-center gap-2">
+        <i data-lucide="info" class="w-4 h-4 text-blue-400"></i>
+        <span id="toast-msg">Messaggio</span>
+    </div>
+
+    <script>
+        const STORAGE_KEY_TRIPS = 'trackauto_trips_v1';
+        const STORAGE_KEY_SETTINGS = 'trackauto_settings_v1';
+
+        let settings = {
+            fuelPrice: 1.85,
+            consumption: 6.5,
+            consumptionUnit: 'l100km',
+            walkMaxSpeed: 7,
+            carMinSpeed: 25,
+            autoStartEnabled: false,
+            autoStartSpeed: 4,
+            autoStopMinutes: 2,
+            wakeLockEnabled: false
+        };
+
+        let trips = [];
+        let isRecording = false;
+        let isDemoMode = false;
+        let watchId = null;
+        let passiveWatchId = null;
+        let gpsPollInterval = null;
+        let gpsFallbackUsed = false;
+        let demoInterval = null;
+        let timerInterval = null;
+        let autoStopInterval = null;
+        let autoStopRemainingSec = 0;
+        let lastAnchorPoint = null;
+        let wakeLockSentinel = null;
+        let currentTrip = null;
+        let manualModeOverride = null;
+        let currentFilter = 'tutti';
+        let selectedTripId = null;
+
+        let currentWeekOffset = 0;
+        let currentMonthDate = new Date();
+
+        let map, polyline, userMarker;
+        let detailMap, detailPolyline;
+        let weeklyChart = null;
+
+        function loadData() {
+            try {
+                const savedTrips = localStorage.getItem(STORAGE_KEY_TRIPS);
+                if (savedTrips) trips = JSON.parse(savedTrips);
+            } catch (e) { trips = []; }
+            try {
+                const savedSettings = localStorage.getItem(STORAGE_KEY_SETTINGS);
+                if (savedSettings) settings = { ...settings, ...JSON.parse(savedSettings) };
+            } catch (e) {}
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            loadData();
+            initMap();
+            loadSettingsUI();
+            if (trips.length === 0) seedSampleData(true);
+            lucide.createIcons();
+
+            if (settings.autoStartEnabled) {
+                document.getElementById('toggle-autostart').checked = true;
+                startPassiveListening();
+            } else {
+                updateHeaderStatus('Pronto al tracciamento');
+            }
+            if (settings.wakeLockEnabled) requestWakeLock();
+
+            if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+                navigator.serviceWorker.register('./sw.js').catch(() => {});
+            }
+
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible' && settings.wakeLockEnabled) {
+                    requestWakeLock();
+                }
+            });
+        });
+
+        async function requestWakeLock() {
+            if ('wakeLock' in navigator) {
+                try { wakeLockSentinel = await navigator.wakeLock.request('screen'); } catch (e) {}
+            }
+        }
+        function releaseWakeLock() {
+            if (wakeLockSentinel) { wakeLockSentinel.release().catch(() => {}); wakeLockSentinel = null; }
+        }
+
+        function toggleAutoStartMode() {
+            const enabled = document.getElementById('toggle-autostart').checked;
+            settings.autoStartEnabled = enabled;
+            localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(settings));
+            if (enabled) {
+                startPassiveListening();
+                showToast('Modalità Automatica attivata: in ascolto GPS');
+            } else {
+                stopPassiveListening();
+                clearAutoStopCountdown();
+                updateAutoStatusUI('off', 'Disattivata — usa il pulsante manuale');
+                if (!isRecording) updateHeaderStatus('Pronto al tracciamento', false);
+                showToast('Modalità Automatica disattivata');
+            }
+        }
+
+        function updateAutoStatusUI(state, text) {
+            const dot = document.getElementById('auto-status-dot');
+            const sub = document.getElementById('auto-status-sub');
+            if (!dot || !sub) return;
+            sub.textContent = text;
+            if (state === 'listening') dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse';
+            else if (state === 'recording') dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse';
+            else if (state === 'paused') dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+            else dot.className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
+        }
+
+        function updateGpsBadge(accuracyMeters, modeLabel = '') {
+            const dot = document.getElementById('gps-signal-dot');
+            const text = document.getElementById('gps-accuracy-text');
+            if (!dot || !text) return;
+            if (accuracyMeters === null || accuracyMeters === undefined) {
+                dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+                text.textContent = modeLabel || 'GPS: segnale debole';
+                return;
+            }
+            const acc = Math.round(accuracyMeters);
+            if (acc <= 20) dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+            else if (acc <= 80) dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+            else dot.className = 'w-2 h-2 rounded-full bg-orange-500';
+            text.textContent = `GPS ±${acc}m${modeLabel ? ' · ' + modeLabel : ''}`;
+        }
+
+        function clearGpsWatchers() {
+            if (watchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+            if (gpsPollInterval) { clearInterval(gpsPollInterval); gpsPollInterval = null; }
+        }
+
+        function startResilientGeoWatch(onSuccess, onError, isPassive = false) {
+            if (!navigator.geolocation) {
+                if (onError) onError({ code: 0, message: 'Geolocalizzazione non supportata' });
+                return null;
+            }
+            gpsFallbackUsed = false;
+            const highAccOptions = { enableHighAccuracy: true, maximumAge: 3000, timeout: 12000 };
+            const lowAccOptions = { enableHighAccuracy: false, maximumAge: 15000, timeout: 20000 };
+
+            const handleError = (err) => {
+                if (!gpsFallbackUsed && (err.code === 2 || err.code === 3)) {
+                    gpsFallbackUsed = true;
+                    updateGpsBadge(null, 'GPS rete/fallback');
+                    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+                    watchId = navigator.geolocation.watchPosition(
+                        (pos) => { updateGpsBadge(pos.coords.accuracy, 'Rete'); onSuccess(pos); },
+                        (err2) => { updateGpsBadge(null, 'GPS non disponibile'); if (onError) onError(err2); },
+                        lowAccOptions
+                    );
+                    return;
+                }
+                updateGpsBadge(null, 'Errore GPS');
+                if (onError) onError(err);
+            };
+
+            const id = navigator.geolocation.watchPosition(
+                (pos) => { updateGpsBadge(pos.coords.accuracy, gpsFallbackUsed ? 'Rete' : 'Alta'); onSuccess(pos); },
+                handleError,
+                highAccOptions
+            );
+
+            if (!isPassive && !gpsPollInterval) {
+                gpsPollInterval = setInterval(() => {
+                    if (!isRecording || isDemoMode) return;
+                    navigator.geolocation.getCurrentPosition(
+                        (pos) => { updateGpsBadge(pos.coords.accuracy, gpsFallbackUsed ? 'Rete' : 'Alta'); onSuccess(pos); },
+                        () => {},
+                        gpsFallbackUsed ? lowAccOptions : highAccOptions
+                    );
+                }, 6000);
+            }
+            return id;
+        }
+
+        function startPassiveListening() {
+            if (isRecording) return;
+            updateAutoStatusUI('listening', `In ascolto GPS (avvio > ${settings.autoStartSpeed} km/h)`);
+            updateHeaderStatus('In ascolto GPS...', false);
+            if (!isDemoMode && navigator.geolocation && passiveWatchId === null) {
+                passiveWatchId = startResilientGeoWatch(pos => {
+                    if (isRecording || !settings.autoStartEnabled) return;
+                    const { latitude, longitude, speed } = pos.coords;
+                    const speedKmh = speed !== null && speed >= 0 ? speed * 3.6 : 0;
+                    userMarker.setLatLng([latitude, longitude]);
+                    checkAutoStartTrigger(latitude, longitude, speedKmh);
+                }, () => {}, true);
+            }
+        }
+
+        function stopPassiveListening() {
+            if (passiveWatchId !== null) { navigator.geolocation.clearWatch(passiveWatchId); passiveWatchId = null; }
+            lastAnchorPoint = null;
+        }
+
+        function checkAutoStartTrigger(lat, lng, speedKmh) {
+            if (!lastAnchorPoint) { lastAnchorPoint = { lat, lng }; return; }
+            const movedKm = haversineKm(lastAnchorPoint.lat, lastAnchorPoint.lng, lat, lng);
+            if (speedKmh >= settings.autoStartSpeed || movedKm >= 0.03) {
+                lastAnchorPoint = null;
+                showToast('Movimento rilevato! Avvio automatico...');
+                startRecording(true);
+            }
+        }
+
+        function startAutoStopCountdown(customSeconds) {
+            if (autoStopInterval) return;
+            autoStopRemainingSec = customSeconds || (settings.autoStopMinutes * 60);
+            document.getElementById('autostop-banner').classList.remove('hidden');
+            updateAutoStatusUI('paused', 'Sosta rilevata — Auto-Stop in corso...');
+            document.getElementById('autostop-countdown').textContent = formatDurationShort(autoStopRemainingSec);
+            autoStopInterval = setInterval(() => {
+                autoStopRemainingSec--;
+                document.getElementById('autostop-countdown').textContent = formatDurationShort(Math.max(0, autoStopRemainingSec));
+                if (autoStopRemainingSec <= 0) {
+                    clearAutoStopCountdown();
+                    showToast('Sosta completata: tragitto salvato automaticamente');
+                    stopRecording();
+                }
+            }, 1000);
+        }
+
+        function clearAutoStopCountdown() {
+            if (autoStopInterval) { clearInterval(autoStopInterval); autoStopInterval = null; }
+            const banner = document.getElementById('autostop-banner');
+            if (banner) banner.classList.add('hidden');
+            if (isRecording && settings.autoStartEnabled) updateAutoStatusUI('recording', 'Registrazione automatica attiva');
+        }
+
+        function toggleDemoMode() {
+            if (isRecording) { showToast('Ferma prima la registrazione'); return; }
+            isDemoMode = !isDemoMode;
+            const dot = document.getElementById('demo-dot');
+            const btn = document.getElementById('btn-demo-toggle');
+            if (isDemoMode) {
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+                btn.classList.add('border-emerald-500/60', 'text-emerald-300');
+                if (settings.autoStartEnabled) {
+                    showToast('Simulazione proattiva avviata');
+                    startProactiveDemoSimulation();
+                } else {
+                    showToast('Modalità Demo attiva: premi Avvia Tragitto');
+                }
+            } else {
+                dot.className = 'w-2 h-2 rounded-full bg-slate-500';
+                btn.classList.remove('border-emerald-500/60', 'text-emerald-300');
+                if (demoInterval) { clearInterval(demoInterval); demoInterval = null; }
+                showToast('Modalità GPS reale attiva');
+            }
+        }
+
+        function startProactiveDemoSimulation() {
+            let lat = 45.6080, lng = 11.7340, step = 0;
+            updateAutoStatusUI('listening', 'Demo: in attesa di movimento...');
+            demoInterval = setInterval(() => {
+                step++;
+                if (step <= 2) processOrTrigger(lat, lng, 0);
+                else if (step <= 10) {
+                    lat += 0.0005; lng += 0.0008;
+                    processOrTrigger(lat, lng, step < 5 ? 10 : 48 + Math.random() * 10);
+                } else if (step === 11) {
+                    document.getElementById('stat-speed').textContent = '0';
+                    if (isRecording) startAutoStopCountdown(6);
+                } else if (step > 18) { clearInterval(demoInterval); demoInterval = null; }
+            }, 1000);
+        }
+
+        function processOrTrigger(lat, lng, speedKmh) {
+            if (!isRecording) { if (settings.autoStartEnabled) checkAutoStartTrigger(lat, lng, speedKmh); }
+            else processNewPoint(lat, lng, speedKmh);
+        }
+
+        function persistTrips() {
+            try { localStorage.setItem(STORAGE_KEY_TRIPS, JSON.stringify(trips)); }
+            catch (e) { showToast('Spazio di archiviazione insufficiente'); }
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-msg').textContent = msg;
+            toast.classList.remove('opacity-0', 'pointer-events-none');
+            setTimeout(() => toast.classList.add('opacity-0', 'pointer-events-none'), 2800);
+        }
+
+        function updateHeaderStatus(text, isLive = false) {
+            const el = document.getElementById('header-status');
+            el.textContent = text;
+            el.className = isLive ? 'text-[11px] font-semibold text-red-400 animate-pulse' : 'text-[11px] font-medium text-slate-400';
+        }
+
+        function navigate(view) {
+            ['track', 'history', 'reports', 'settings'].forEach(v => {
+                document.getElementById(`view-${v}`).classList.add('hidden');
+                const btn = document.getElementById(`nav-${v}`);
+                btn.classList.remove('text-blue-400'); btn.classList.add('text-slate-400');
+            });
+            document.getElementById(`view-${view}`).classList.remove('hidden');
+            const activeBtn = document.getElementById(`nav-${view}`);
+            activeBtn.classList.remove('text-slate-400'); activeBtn.classList.add('text-blue-400');
+
+            if (view === 'track' && map) setTimeout(() => map.invalidateSize(), 150);
+            if (view === 'history') renderHistory();
+            if (view === 'reports') { renderWeeklyReport(); renderMonthlyReport(); }
+            lucide.createIcons();
+        }
+
+        function initMap() {
+            map = L.map('map', { zoomControl: false }).setView([45.608, 11.734], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(map);
+            polyline = L.polyline([], { color: '#3b82f6', weight: 5, opacity: 0.9 }).addTo(map);
+            userMarker = L.circleMarker([45.608, 11.734], { radius: 7, fillColor: '#60a5fa', color: '#ffffff', weight: 2, fillOpacity: 1 }).addTo(map);
+        }
+
+        function centerMapOnUser() {
+            if (currentTrip && currentTrip.coords.length > 0) {
+                const last = currentTrip.coords[currentTrip.coords.length - 1];
+                map.setView([last.lat, last.lng], 16);
+            } else if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(pos => {
+                    userMarker.setLatLng([pos.coords.latitude, pos.coords.longitude]);
+                    map.setView([pos.coords.latitude, pos.coords.longitude], 15);
+                }, () => showToast('GPS non disponibile'));
+            }
+        }
+
+        function haversineKm(lat1, lon1, lat2, lon2) {
+            const R = 6371;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2)**2 + Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) * Math.sin(dLon/2)**2;
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function detectMode(speedKmh) {
+            if (speedKmh < settings.walkMaxSpeed) return 'piedi';
+            if (speedKmh >= settings.carMinSpeed) return 'auto';
+            return 'pubblico';
+        }
+        function getModeLabel(mode) { return mode === 'auto' ? 'Auto' : (mode === 'piedi' ? 'A piedi' : 'Mezzo pubblico'); }
+        function getModeColor(mode) { return mode === 'auto' ? '#3b82f6' : (mode === 'piedi' ? '#10b981' : '#f59e0b'); }
+        function getModeIconName(mode) { return mode === 'auto' ? 'car' : (mode === 'piedi' ? 'footprints' : 'bus'); }
+
+        function setManualMode(mode) {
+            manualModeOverride = mode;
+            document.getElementById('manual-override-indicator').classList.remove('hidden');
+            updateModeButtonsUI(mode);
+            if (currentTrip) { currentTrip.mode = mode; updateLiveBadge(mode, 'Manuale'); }
+        }
+
+        function updateModeButtonsUI(activeMode) {
+            ['auto', 'piedi', 'pubblico'].forEach(m => {
+                const btn = document.getElementById(`mode-btn-${m}`);
+                btn.className = m === activeMode
+                    ? 'mode-selector py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border border-blue-500 bg-blue-600/25 text-white transition'
+                    : 'mode-selector py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border border-slate-700 bg-slate-800 text-slate-300 transition';
+            });
+        }
+
+        function updateLiveBadge(mode, suffix = '') {
+            document.getElementById('live-mode-text').textContent = getModeLabel(mode) + (suffix ? ` (${suffix})` : '');
+            document.getElementById('live-mode-icon').innerHTML = `<i data-lucide="${getModeIconName(mode)}" class="w-4 h-4"></i>`;
+            document.getElementById('live-mode-icon').style.color = getModeColor(mode);
+            if (polyline) polyline.setStyle({ color: getModeColor(mode) });
+            lucide.createIcons();
+        }
+
+        function toggleRecording() { if (!isRecording) startRecording(); else stopRecording(); }
+
+        function startRecording(isAuto = false) {
+            stopPassiveListening();
+            clearAutoStopCountdown();
+            isRecording = true;
+            manualModeOverride = null;
+            document.getElementById('manual-override-indicator').classList.add('hidden');
+            if (isAuto) updateAutoStatusUI('recording', 'Registrazione automatica attiva');
+
+            currentTrip = { id: 'trip_' + Date.now(), startTime: Date.now(), endTime: null, durationSec: 0, distanceKm: 0, mode: 'piedi', coords: [] };
+            polyline.setLatLngs([]);
+            document.getElementById('stat-dist').textContent = '0.00';
+            document.getElementById('stat-speed').textContent = '0';
+            document.getElementById('stat-time').textContent = '00:00';
+
+            const btn = document.getElementById('btn-start-stop');
+            btn.className = 'w-full py-3.5 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-red-600 to-rose-600 shadow-lg shadow-red-600/30 flex items-center justify-center gap-2 recording-pulse transition active:scale-[0.98]';
+            btn.innerHTML = '<i data-lucide="square" class="w-4 h-4 fill-current"></i><span>Termina Tragitto</span>';
+            updateHeaderStatus(isDemoMode ? 'Registrazione Demo in corso...' : (isAuto ? 'Auto-Start: registrazione attiva' : 'Registrazione GPS attiva...'), true);
+            lucide.createIcons();
+
+            timerInterval = setInterval(() => {
+                if (!currentTrip) return;
+                currentTrip.durationSec = Math.floor((Date.now() - currentTrip.startTime) / 1000);
+                document.getElementById('stat-time').textContent = formatDurationShort(currentTrip.durationSec);
+            }, 1000);
+
+            if (isDemoMode) {
+                if (!demoInterval) startDemoSimulation();
+            } else if (navigator.geolocation) {
+                watchId = startResilientGeoWatch(onPositionUpdate, err => {
+                    const msg = err.code === 1 ? 'Permesso GPS negato' : (err.message || 'Segnale GPS assente');
+                    showToast('GPS: ' + msg);
+                }, false);
+            } else {
+                showToast('Geolocalizzazione non supportata. Usa Demo GPS.');
+                stopRecording();
+            }
+        }
+
+        function onPositionUpdate(position) {
+            const { latitude, longitude, speed } = position.coords;
+            let speedKmh = (speed !== null && speed >= 0) ? speed * 3.6 : null;
+            if (speedKmh === null && currentTrip && currentTrip.coords.length > 0) {
+                const prev = currentTrip.coords[currentTrip.coords.length - 1];
+                const dtHours = (Date.now() - prev.t) / 3600000;
+                if (dtHours > 0) speedKmh = haversineKm(prev.lat, prev.lng, latitude, longitude) / dtHours;
+            }
+            processNewPoint(latitude, longitude, speedKmh || 0);
+        }
+
+        function startDemoSimulation() {
+            let lat = 45.6080, lng = 11.7340, step = 0;
+            processNewPoint(lat, lng, 0);
+            demoInterval = setInterval(() => {
+                step++;
+                lat += 0.0005 + (Math.random() - 0.5) * 0.0002;
+                lng += 0.0008 + (Math.random() - 0.5) * 0.0002;
+                processNewPoint(lat, lng, step < 3 ? 12 : (step < 6 ? 28 : 48 + Math.random() * 14));
+            }, 1200);
+        }
+
+        function processNewPoint(lat, lng, speedKmh) {
+            if (!currentTrip) return;
+            const coords = currentTrip.coords;
+            if (coords.length > 0) {
+                const prev = coords[coords.length - 1];
+                const d = haversineKm(prev.lat, prev.lng, lat, lng);
+                if (d > 0.003 || isDemoMode) { currentTrip.distanceKm += d; coords.push({ lat, lng, t: Date.now() }); }
+            } else { coords.push({ lat, lng, t: Date.now() }); }
+
+            userMarker.setLatLng([lat, lng]);
+            polyline.setLatLngs(coords.map(c => [c.lat, c.lng]));
+            map.panTo([lat, lng], { animate: true });
+
+            document.getElementById('stat-dist').textContent = currentTrip.distanceKm.toFixed(2);
+            document.getElementById('stat-speed').textContent = Math.round(speedKmh);
+
+            if (!manualModeOverride) {
+                const detected = detectMode(speedKmh);
+                currentTrip.mode = detected;
+                updateModeButtonsUI(detected);
+                updateLiveBadge(detected, 'Auto');
+            }
+            if (settings.autoStartEnabled) {
+                if (speedKmh < 2) startAutoStopCountdown(); else clearAutoStopCountdown();
+            }
+        }
+
+        function stopRecording() {
+            isRecording = false;
+            clearAutoStopCountdown();
+            clearGpsWatchers();
+            if (demoInterval) { clearInterval(demoInterval); demoInterval = null; }
+            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+
+            const btn = document.getElementById('btn-start-stop');
+            btn.className = 'w-full py-3.5 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition active:scale-[0.98]';
+            btn.innerHTML = '<i data-lucide="play" class="w-4 h-4 fill-current"></i><span>Avvia Tragitto</span>';
+            updateHeaderStatus('Pronto al tracciamento', false);
+            lucide.createIcons();
+
+            if (currentTrip) {
+                currentTrip.endTime = Date.now();
+                if (currentTrip.coords.length >= 2 || currentTrip.distanceKm > 0.01) {
+                    trips.unshift(currentTrip);
+                    persistTrips();
+                    showToast(`Tragitto salvato: ${currentTrip.distanceKm.toFixed(2)} km`);
+                } else { showToast('Tragitto troppo breve, non salvato'); }
+                currentTrip = null;
+            }
+            if (settings.autoStartEnabled) startPassiveListening();
+        }
+
+        function filterHistory(mode) {
+            currentFilter = mode;
+            document.querySelectorAll('.filter-chip').forEach(el => {
+                el.className = 'filter-chip px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap flex items-center gap-1';
+            });
+            document.getElementById(`filter-${mode}`).className = 'filter-chip px-3.5 py-1.5 rounded-full text-xs font-semibold bg-blue-600 text-white whitespace-nowrap flex items-center gap-1';
+            renderHistory();
+            lucide.createIcons();
+        }
+
+        function renderHistory() {
+            const list = document.getElementById('history-list');
+            const filtered = currentFilter === 'tutti' ? trips : trips.filter(t => t.mode === currentFilter);
+            document.getElementById('history-count').textContent = `${filtered.length} tragitti`;
+
+            if (filtered.length === 0) {
+                list.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center">
+                    <i data-lucide="map" class="w-10 h-10 text-slate-600 mx-auto mb-2"></i>
+                    <p class="text-sm font-medium text-slate-400">Nessun tragitto trovato</p>
+                </div>`;
+                lucide.createIcons();
+                return;
+            }
+
+            list.innerHTML = filtered.map(t => {
+                const d = new Date(t.startTime);
+                const dateStr = d.toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short' });
+                const startStr = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+                const color = getModeColor(t.mode);
+                return `<div onclick="openDetailModal('${t.id}')" class="bg-slate-900 hover:bg-slate-800/80 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between cursor-pointer active:scale-[0.99] transition">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background: ${color}20; color: ${color}">
+                            <i data-lucide="${getModeIconName(t.mode)}" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <p class="text-sm font-semibold text-white capitalize">${getModeLabel(t.mode)}</p>
+                            <p class="text-xs text-slate-400">${dateStr} · ore ${startStr}</p>
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-base font-bold text-white">${t.distanceKm.toFixed(2)} km</p>
+                        <p class="text-xs text-slate-400">${Math.max(1, Math.round(t.durationSec / 60))} min</p>
+                    </div>
+                </div>`;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function openDetailModal(id) {
+            const t = trips.find(x => x.id === id);
+            if (!t) return;
+            selectedTripId = id;
+            const d = new Date(t.startTime);
+            const endD = new Date(t.endTime || t.startTime + t.durationSec * 1000);
+            document.getElementById('detail-date').textContent = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+            document.getElementById('detail-time-range').textContent = `${d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })} — ${endD.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`;
+            document.getElementById('detail-dist').textContent = `${t.distanceKm.toFixed(2)} km`;
+            document.getElementById('detail-duration').textContent = `${Math.max(1, Math.round(t.durationSec / 60))} min`;
+            updateDetailModeButtons(t.mode);
+            document.getElementById('detail-modal').classList.remove('hidden');
+
+            setTimeout(() => {
+                if (!detailMap) {
+                    detailMap = L.map('detail-map', { zoomControl: false });
+                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(detailMap);
+                }
+                detailMap.invalidateSize();
+                if (detailPolyline) detailMap.removeLayer(detailPolyline);
+                if (t.coords && t.coords.length > 0) {
+                    const latLngs = t.coords.map(c => [c.lat, c.lng]);
+                    detailPolyline = L.polyline(latLngs, { color: getModeColor(t.mode), weight: 5 }).addTo(detailMap);
+                    detailMap.fitBounds(detailPolyline.getBounds(), { padding: [24, 24] });
+                } else { detailMap.setView([45.608, 11.734], 12); }
+            }, 150);
+        }
+
+        function updateDetailModeButtons(active) {
+            ['auto', 'piedi', 'pubblico'].forEach(m => {
+                const btn = document.getElementById(`detail-mode-${m}`);
+                btn.className = m === active
+                    ? 'py-2 rounded-xl text-xs font-semibold border border-blue-500 bg-blue-600/25 text-white'
+                    : 'py-2 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800 text-slate-300';
+            });
+        }
+
+        function updateTripMode(mode) {
+            const t = trips.find(x => x.id === selectedTripId);
+            if (!t) return;
+            t.mode = mode; persistTrips(); updateDetailModeButtons(mode);
+            if (detailPolyline) detailPolyline.setStyle({ color: getModeColor(mode) });
+            renderHistory(); showToast(`Mezzo aggiornato: ${getModeLabel(mode)}`);
+        }
+
+        function deleteCurrentTrip() {
+            trips = trips.filter(x => x.id !== selectedTripId);
+            persistTrips(); closeDetailModal(); renderHistory(); showToast('Tragitto eliminato');
+        }
+
+        function closeDetailModal() { document.getElementById('detail-modal').classList.add('hidden'); }
+        function openInstallModal() { document.getElementById('install-modal').classList.remove('hidden'); }
+        function closeInstallModal() { document.getElementById('install-modal').classList.add('hidden'); }
+
+        function switchReportTab(tab) {
+            const isW = tab === 'weekly';
+            document.getElementById('report-weekly').classList.toggle('hidden', !isW);
+            document.getElementById('report-monthly').classList.toggle('hidden', isW);
+            document.getElementById('tab-weekly').className = isW ? 'py-2 rounded-xl text-sm font-semibold bg-blue-600 text-white transition' : 'py-2 rounded-xl text-sm font-semibold text-slate-400 transition';
+            document.getElementById('tab-monthly').className = !isW ? 'py-2 rounded-xl text-sm font-semibold bg-blue-600 text-white transition' : 'py-2 rounded-xl text-sm font-semibold text-slate-400 transition';
+            if (isW) renderWeeklyReport(); else renderMonthlyReport();
+        }
+
+        function getWeekRange(offset) {
+            const now = new Date();
+            const day = now.getDay() || 7;
+            const start = new Date(now); start.setHours(0, 0, 0, 0); start.setDate(now.getDate() - day + 1 + offset * 7);
+            const end = new Date(start); end.setDate(start.getDate() + 6); end.setHours(23, 59, 59, 999);
+            return { start, end };
+        }
+
+        function changeWeek(delta) { currentWeekOffset += delta; renderWeeklyReport(); }
+        function changeMonth(delta) { currentMonthDate.setMonth(currentMonthDate.getMonth() + delta); renderMonthlyReport(); }
+
+        function renderWeeklyReport() {
+            const { start, end } = getWeekRange(currentWeekOffset);
+            document.getElementById('weekly-label').textContent = `${start.toLocaleDateString('it-IT', { day: '2-digit', month: 'short' })} — ${end.toLocaleDateString('it-IT', { day: '2-digit', month: 'short' })}`;
+            const stats = { auto: { km: 0, sec: 0, count: 0 }, piedi: { km: 0, sec: 0, count: 0 }, pubblico: { km: 0, sec: 0, count: 0 } };
+            const dailyKm = [0, 0, 0, 0, 0, 0, 0];
+
+            trips.forEach(t => {
+                if (t.startTime >= start.getTime() && t.startTime <= end.getTime()) {
+                    stats[t.mode].km += t.distanceKm; stats[t.mode].sec += t.durationSec; stats[t.mode].count++;
+                    dailyKm[(new Date(t.startTime).getDay() || 7) - 1] += t.distanceKm;
+                }
+            });
+
+            ['auto', 'piedi', 'pubblico'].forEach(m => {
+                document.getElementById(`wk-${m}-km`).textContent = `${stats[m].km.toFixed(1)} km`;
+                document.getElementById(`wk-${m}-info`).textContent = `${stats[m].count} trag. · ${Math.round(stats[m].sec / 60)}m`;
+            });
+
+            const ctx = document.getElementById('weeklyChart').getContext('2d');
+            if (weeklyChart) weeklyChart.destroy();
+            weeklyChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'],
+                    datasets: [{ label: 'km', data: dailyKm.map(v => +v.toFixed(2)), backgroundColor: '#3b82f6', borderRadius: 8, maxBarThickness: 28 }]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+                    scales: {
+                        y: { beginAtZero: true, grid: { color: '#1e293b' }, ticks: { color: '#94a3b8', font: { size: 10 } } },
+                        x: { grid: { display: false }, ticks: { color: '#94a3b8', font: { size: 11 } } }
+                    }
+                }
+            });
+        }
+
+        function renderMonthlyReport() {
+            const year = currentMonthDate.getFullYear(), month = currentMonthDate.getMonth();
+            document.getElementById('monthly-label').textContent = currentMonthDate.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+            const stats = { auto: { km: 0, sec: 0, count: 0 }, piedi: { km: 0, sec: 0, count: 0 }, pubblico: { km: 0, sec: 0, count: 0 } };
+            trips.forEach(t => {
+                const d = new Date(t.startTime);
+                if (d.getFullYear() === year && d.getMonth() === month) {
+                    stats[t.mode].km += t.distanceKm; stats[t.mode].sec += t.durationSec; stats[t.mode].count++;
+                }
+            });
+
+            ['auto', 'piedi', 'pubblico'].forEach(m => {
+                document.getElementById(`mo-${m}-km`).textContent = `${stats[m].km.toFixed(1)} km`;
+                document.getElementById(`mo-${m}-time`).textContent = `${Math.round(stats[m].sec / 60)} min · ${stats[m].count} tragitti`;
+            });
+
+            const liters = settings.consumptionUnit === 'l100km' ? (stats.auto.km * settings.consumption) / 100 : stats.auto.km / Math.max(0.1, settings.consumption);
+            const cost = liters * settings.fuelPrice;
+            document.getElementById('mo-fuel-cost').textContent = `€ ${cost.toFixed(2).replace('.', ',')}`;
+            document.getElementById('mo-fuel-liters').textContent = `${liters.toFixed(1)} L stimati`;
+            document.getElementById('mo-fuel-params').textContent = `${settings.fuelPrice.toFixed(2)} €/L · ${settings.consumption} ${settings.consumptionUnit === 'l100km' ? 'L/100km' : 'km/L'}`;
+        }
+
+        function loadSettingsUI() {
+            document.getElementById('set-fuel-price').value = settings.fuelPrice;
+            document.getElementById('set-consumption').value = settings.consumption;
+            document.getElementById('set-consumption-unit').value = settings.consumptionUnit;
+            document.getElementById('set-walk-max').value = settings.walkMaxSpeed;
+            document.getElementById('set-car-min').value = settings.carMinSpeed;
+            document.getElementById('set-autostart-speed').value = settings.autoStartSpeed;
+            document.getElementById('set-autostop-min').value = settings.autoStopMinutes;
+            document.getElementById('set-wakelock').checked = settings.wakeLockEnabled;
+            document.getElementById('toggle-autostart').checked = settings.autoStartEnabled;
+        }
+
+        function saveSettings() {
+            settings.fuelPrice = parseFloat(document.getElementById('set-fuel-price').value) || 1.85;
+            settings.consumption = parseFloat(document.getElementById('set-consumption').value) || 6.5;
+            settings.consumptionUnit = document.getElementById('set-consumption-unit').value;
+            settings.walkMaxSpeed = parseFloat(document.getElementById('set-walk-max').value) || 7;
+            settings.carMinSpeed = parseFloat(document.getElementById('set-car-min').value) || 25;
+            settings.autoStartSpeed = parseFloat(document.getElementById('set-autostart-speed').value) || 4;
+            settings.autoStopMinutes = parseInt(document.getElementById('set-autostop-min').value, 10) || 2;
+            settings.wakeLockEnabled = document.getElementById('set-wakelock').checked;
+            localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(settings));
+            if (settings.wakeLockEnabled) requestWakeLock(); else releaseWakeLock();
+            if (settings.autoStartEnabled && !isRecording) updateAutoStatusUI('listening', `In ascolto GPS (avvio > ${settings.autoStartSpeed} km/h)`);
+            showToast('Impostazioni salvate');
+        }
+
+        function exportCSV() {
+            if (trips.length === 0) { showToast('Nessun dato da esportare'); return; }
+            const rows = [['Data', 'Ora Inizio', 'Ora Fine', 'Mezzo', 'Distanza (km)', 'Durata (min)', 'Carburante Stimato (L)', 'Costo Stimato (EUR)']];
+            trips.forEach(t => {
+                const d = new Date(t.startTime);
+                const endD = new Date(t.endTime || t.startTime + t.durationSec * 1000);
+                const liters = t.mode === 'auto' ? (settings.consumptionUnit === 'l100km' ? (t.distanceKm * settings.consumption) / 100 : t.distanceKm / Math.max(0.1, settings.consumption)) : 0;
+                const cost = t.mode === 'auto' ? liters * settings.fuelPrice : 0;
+                rows.push([
+                    d.toLocaleDateString('it-IT'),
+                    d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
+                    endD.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }),
+                    getModeLabel(t.mode),
+                    t.distanceKm.toFixed(2).replace('.', ','),
+                    Math.max(1, Math.round(t.durationSec / 60)),
+                    liters.toFixed(2).replace('.', ','),
+                    cost.toFixed(2).replace('.', ',')
+                ]);
+            });
+            const csv = '\uFEFF' + rows.map(r => r.join(';')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `TrackAuto_Report_${new Date().toISOString().slice(0,10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('Report CSV esportato');
+        }
+
+        function clearAllTrips() {
+            trips = []; persistTrips(); renderHistory(); renderWeeklyReport(); renderMonthlyReport(); showToast('Storico svuotato');
+        }
+
+        function seedSampleData(silent = false) {
+            const now = Date.now(), dayMs = 86400000;
+            const samples = [
+                { mode: 'auto', km: 28.4, min: 34, offsetDays: 0 },
+                { mode: 'piedi', km: 3.2, min: 38, offsetDays: 1 },
+                { mode: 'pubblico', km: 14.5, min: 27, offsetDays: 2 },
+                { mode: 'auto', km: 52.0, min: 55, offsetDays: 3 },
+                { mode: 'auto', km: 18.6, min: 24, offsetDays: 5 }
+            ];
+            samples.forEach((s, i) => {
+                const start = now - s.offsetDays * dayMs - (i + 1) * 3600000;
+                trips.push({
+                    id: 'sample_' + Date.now() + '_' + i,
+                    startTime: start, endTime: start + s.min * 60000, durationSec: s.min * 60, distanceKm: s.km, mode: s.mode,
+                    coords: [{ lat: 45.608, lng: 11.734 }, { lat: 45.615 + i * 0.005, lng: 11.750 + i * 0.004 }, { lat: 45.622 + i * 0.006, lng: 11.770 + i * 0.005 }]
+                });
+            });
+            persistTrips();
+            if (!silent) { renderWeeklyReport(); renderMonthlyReport(); showToast('Dati di esempio aggiunti'); }
+        }
+
+        function formatDurationShort(sec) {
+            const m = Math.floor(sec / 60).toString().padStart(2, '0');
+            const s = (sec % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+    </script>
+</body>
+</html>
